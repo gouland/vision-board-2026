@@ -1,662 +1,564 @@
-import React, { useState, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ChangeEvent, FormEvent } from 'react';
+import { createBoard, downloadBackup, isBoardYear, readBackup, updateBoards } from './boardStorage';
+import type { Board, Boards } from './boardStorage';
+import { homepage } from '../package.json';
 import './App.css';
 
-const MOTIVATIONAL_QUOTES = [
-  "Your only limit is you. Make 2026 legendary!",
-  "Dream big. Work hard. Stay focused. 2026 is yours!",
-  "Every day is a chance to get closer to your goals.",
-  "The best time to start was yesterday. The next best time is now.",
-  "Success is the sum of small efforts repeated day in and day out.",
-];
-
-const PLACEHOLDER_IMAGES = {
-  fitness: 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=800&q=80',
-  career: 'https://images.unsplash.com/photo-1522071820081-009f0129c71c?w=800&q=80',
-  finance: 'https://images.unsplash.com/photo-1579621970563-ebec7560ff3e?w=800&q=80',
-  education: 'https://images.unsplash.com/photo-1503676260728-1c00da094a0b?w=800&q=80',
-  travel: 'https://images.unsplash.com/photo-1488646953014-85cb44e25828?w=800&q=80',
-  relationships: 'https://images.unsplash.com/photo-1529156069898-49953e39b3ac?w=800&q=80',
-  personal: 'https://images.unsplash.com/photo-1499209974431-9dddcece7f88?w=800&q=80',
-  creative: 'https://images.unsplash.com/photo-1513364776144-60967b0f800f?w=800&q=80',
+const categories: Record<string, { label: string; image: string }> = {
+  fitness: { label: 'Fitness', image: '1534438327276-14e5300c3a48' },
+  career: { label: 'Career', image: '1522071820081-009f0129c71c' },
+  finance: { label: 'Finance', image: '1579621970563-ebec7560ff3e' },
+  education: { label: 'Education', image: '1503676260728-1c00da094a0b' },
+  travel: { label: 'Travel', image: '1488646953014-85cb44e25828' },
+  relationships: { label: 'Relationships', image: '1529156069898-49953e39b3ac' },
+  personal: { label: 'Personal Growth', image: '1499209974431-9dddcece7f88' },
+  creative: { label: 'Creative', image: '1513364776144-60967b0f800f' },
 };
 
-interface VisionGoal {
-  id: number;
-  title: string;
-  category: string;
-  description: string;
-  targetDate: string;
-  imageUrl: string;
-  date: string;
+const tabs = [
+  { id: 'vision', label: 'Vision board', icon: '✦' },
+  { id: 'journal', label: 'Journal', icon: '≡' },
+  { id: 'exercise', label: 'Exercise', icon: '↗' },
+  { id: 'progress', label: 'Progress', icon: '◔' },
+] as const;
+
+type Tab = typeof tabs[number]['id'];
+
+const moods = ['Amazing', 'Great', 'Good', 'Okay', 'Tired', 'Stressed'];
+const workouts = ['Running', 'Gym', 'Yoga', 'Cycling', 'Swimming', 'Walking', 'Sports', 'HIIT'];
+const labels: Record<string, string> = {
+  'not-started': 'Not started',
+  'in-progress': 'In progress',
+  completed: 'Completed',
+};
+
+function categoryPhoto(category: string) {
+  const image = categories[category]?.image ?? categories.personal.image;
+  return `https://images.unsplash.com/photo-${image}?auto=format&fit=crop&w=800&q=80`;
 }
 
-interface JournalEntry {
-  id: number;
-  title: string;
-  mood: string;
-  content: string;
-  wins: string;
-  challenges: string;
-  tomorrow: string;
-  date: string;
-  winsList: string[];
+function formText(data: FormData, field: string) {
+  return String(data.get(field) ?? '').trim();
 }
 
-interface Exercise {
-  id: number;
-  type: string;
-  duration: string;
-  calories: string;
-  notes: string;
-  date: string;
+const imageTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
+const imageAccept = imageTypes.join(',');
+
+async function readPhoto(file: File): Promise<string> {
+  if (!imageTypes.includes(file.type) || file.size > 8 * 1024 * 1024) {
+    throw new Error('Choose a JPG, PNG, WebP, GIF, or AVIF photo up to 8 MB.');
+  }
+  const url = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('This photo could not be read. Try choosing it again.'));
+    reader.readAsDataURL(file);
+  });
+  const image = new Image();
+  image.src = url;
+  try {
+    await image.decode();
+  } catch {
+    throw new Error('This photo could not be opened. Try another file.');
+  }
+  return url;
 }
 
-interface ProgressItem {
-  id: number;
-  goal: string;
-  progress: number;
-  status: string;
-  lastUpdated: string;
+function yearFromAddress() {
+  return new URLSearchParams(window.location.search).get('year') ?? '';
 }
 
-export default function VisionBoard2026() {
-  const [activeTab, setActiveTab] = useState('vision');
-  const [currentQuote] = useState(
-    MOTIVATIONAL_QUOTES[Math.floor(Math.random() * MOTIVATIONAL_QUOTES.length)]
-  );
+function shareAddress() {
+  const { hostname, origin, pathname, protocol } = window.location;
+  if (protocol === 'file:' || ['localhost', '127.0.0.1', '[::1]'].includes(hostname)) return homepage;
+  return origin + pathname;
+}
 
-  // Initialize with saved data or defaults
-  const [visionGoals, setVisionGoals] = useState<VisionGoal[]>(() => {
-    const saved = localStorage.getItem('visionGoals');
-    return saved ? JSON.parse(saved) : [];
-  });
+function nextId(items: { id: number }[]) {
+  return items.reduce((id, item) => Math.max(id, item.id + 1), Date.now());
+}
 
-  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>(() => {
-    const saved = localStorage.getItem('journalEntries');
-    return saved ? JSON.parse(saved) : [];
-  });
+function Empty({ title, children }: { title: string; children: string }) {
+  return <div className="empty"><span aria-hidden="true">✧</span><h3>{title}</h3><p>{children}</p></div>;
+}
 
-  const [exercises, setExercises] = useState<Exercise[]>(() => {
-    const saved = localStorage.getItem('exercises');
-    return saved ? JSON.parse(saved) : [];
-  });
+function DeleteButton({ name, onClick }: { name: string; onClick: () => void }) {
+  return <button type="button" className="delete-button" aria-label={`Delete ${name}`} onClick={onClick}>×</button>;
+}
 
-  const [progressItems, setProgressItems] = useState<ProgressItem[]>(() => {
-    const saved = localStorage.getItem('progressItems');
-    if (saved) return JSON.parse(saved);
-    // Default progress items if nothing saved
-    return [
-      { id: 1, goal: 'Fitness Goals', progress: 0, status: 'not-started', lastUpdated: new Date().toLocaleDateString() },
-      { id: 2, goal: 'Career Growth', progress: 0, status: 'not-started', lastUpdated: new Date().toLocaleDateString() },
-      { id: 3, goal: 'Financial Goals', progress: 0, status: 'not-started', lastUpdated: new Date().toLocaleDateString() },
-      { id: 4, goal: 'Personal Development', progress: 0, status: 'not-started', lastUpdated: new Date().toLocaleDateString() },
-    ];
-  });
+export default function App() {
+  const [tab, setTab] = useState<Tab>('vision');
+  const [filter, setFilter] = useState('');
+  const [boards, setBoards] = useState<Boards | null>(null);
+  const [selectedYear, setSelectedYear] = useState(yearFromAddress);
+  const [addingYear, setAddingYear] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const backupInput = useRef<HTMLInputElement>(null);
+  const goalTitle = useRef<HTMLInputElement>(null);
+  const shareDialog = useRef<HTMLDialogElement>(null);
 
-  const [visionForm, setVisionForm] = useState({
-    title: '',
-    category: '',
-    description: '',
-    targetDate: '',
-    imageUrl: ''
-  });
-
-  const [journalForm, setJournalForm] = useState({
-    title: '',
-    mood: '',
-    content: '',
-    wins: '',
-    challenges: '',
-    tomorrow: ''
-  });
-
-  const [exerciseForm, setExerciseForm] = useState({
-    type: '',
-    duration: '',
-    calories: '',
-    notes: ''
-  });
-
-  /* =======================
-     SAVE DATA TO LOCALSTORAGE
-  ======================== */
-  useEffect(() => {
-    localStorage.setItem('visionGoals', JSON.stringify(visionGoals));
-  }, [visionGoals]);
+  const years = Object.keys(boards?.years ?? {}).sort();
+  const currentYear = String(new Date().getFullYear());
+  const year = years.includes(selectedYear) ? selectedYear : years.includes(currentYear) ? currentYear : years.at(-1);
+  const board = year ? boards?.years[year] : undefined;
 
   useEffect(() => {
-    localStorage.setItem('journalEntries', JSON.stringify(journalEntries));
-  }, [journalEntries]);
+    let active = true;
+    updateBoards().then(saved => {
+      if (active) setBoards(saved);
+    }).catch(() => {
+      if (active) setError('Could not open your saved board. Retry or restore a backup.');
+    });
+    return () => { active = false; };
+  }, [loadAttempt]);
 
-  useEffect(() => {
-    localStorage.setItem('exercises', JSON.stringify(exercises));
-  }, [exercises]);
-
-  useEffect(() => {
-    localStorage.setItem('progressItems', JSON.stringify(progressItems));
-  }, [progressItems]);
-
-  /* =======================
-     HANDLER FUNCTIONS (FIXED FOR IMAGE URL ISSUE)
-  ======================== */
-  const handleVisionSubmit = () => {
-    if (visionForm.title && visionForm.category) {
-      // ALWAYS use the user's image URL if provided, otherwise use default
-      const finalImageUrl = visionForm.imageUrl && visionForm.imageUrl.trim() !== '' 
-        ? visionForm.imageUrl 
-        : PLACEHOLDER_IMAGES[visionForm.category as keyof typeof PLACEHOLDER_IMAGES] || PLACEHOLDER_IMAGES.personal;
-
-      const newGoal: VisionGoal = {
-        id: Date.now(),
-        ...visionForm,
-        imageUrl: finalImageUrl, // Use the determined URL
-        date: new Date().toLocaleDateString()
-      };
-
-      console.log('Adding new goal with image:', finalImageUrl);
-      
-      setVisionGoals([newGoal, ...visionGoals]);
-      setVisionForm({ title: '', category: '', description: '', targetDate: '', imageUrl: '' });
+  async function saveBoards(change: Boards | ((current: Boards) => Boards), success = '') {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      setBoards(await updateBoards(change));
+      setMessage(success);
+      return true;
+    } catch {
+      setError('Your changes could not be saved. Try again or download a backup of your saved board.');
+      return false;
+    } finally {
+      setBusy(false);
     }
-  };
+  }
 
-  const deleteVisionGoal = (id: number) => {
-    setVisionGoals(visionGoals.filter(g => g.id !== id));
-  };
+  function save(change: (board: Board) => Board, success = '') {
+    if (!year) return Promise.resolve(false);
+    return saveBoards(current => ({
+      ...current, years: { ...current.years, [year]: change(current.years[year] ?? createBoard()) },
+    }), success);
+  }
 
-  const handleJournalSubmit = () => {
-    if (journalForm.title && journalForm.content) {
-      const newEntry: JournalEntry = {
-        id: Date.now(),
-        ...journalForm,
-        date: new Date().toLocaleDateString(),
-        winsList: journalForm.wins.split('\n').filter(w => w.trim())
-      };
+  function showYear(nextYear: string) {
+    setSelectedYear(nextYear);
+    setAddingYear(false);
+    setFilter('');
+    setError('');
+    setMessage('');
+    const url = new URL(window.location.href);
+    url.searchParams.set('year', nextYear);
+    window.history.replaceState(null, '', url);
+  }
 
-      setJournalEntries([newEntry, ...journalEntries]);
-      setJournalForm({ title: '', mood: '', content: '', wins: '', challenges: '', tomorrow: '' });
+  async function addYear(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const nextYear = formText(new FormData(event.currentTarget), 'year');
+    if (!isBoardYear(nextYear)) {
+      setError('Enter a four-digit year.');
+      return;
     }
-  };
+    if (await saveBoards(current => current.years[nextYear] ? current : {
+      ...current, years: { ...current.years, [nextYear]: createBoard() },
+    })) showYear(nextYear);
+  }
 
-  const deleteJournalEntry = (id: number) => {
-    setJournalEntries(journalEntries.filter(e => e.id !== id));
-  };
-
-  const handleExerciseSubmit = () => {
-    if (exerciseForm.type && exerciseForm.duration) {
-      const newExercise: Exercise = {
-        id: Date.now(),
-        ...exerciseForm,
-        date: new Date().toLocaleDateString()
-      };
-      setExercises([newExercise, ...exercises]);
-      setExerciseForm({ type: '', duration: '', calories: '', notes: '' });
+  async function readChosenPhoto(file: File) {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      return await readPhoto(file);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'This photo could not be opened.');
+      return undefined;
+    } finally {
+      setBusy(false);
     }
-  };
+  }
 
-  const deleteExercise = (id: number) => {
-    setExercises(exercises.filter(e => e.id !== id));
-  };
+  async function changeGoalPhoto(id: number, event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    const imageUrl = await readChosenPhoto(file);
+    if (imageUrl) await save(current => ({
+      ...current,
+      visionGoals: current.visionGoals.map(goal => goal.id === id ? { ...goal, imageUrl } : goal),
+    }), 'Photo updated.');
+  }
 
-  const updateProgress = (id: number, progress: number) => {
-    setProgressItems(items =>
-      items.map(item =>
-        item.id === id
-          ? {
-            ...item,
-            progress,
-            status: progress === 0 ? 'not-started' : progress === 100 ? 'completed' : 'in-progress',
-            lastUpdated: new Date().toLocaleDateString()
-          }
-          : item
-      )
-    );
-  };
+  async function submit(event: FormEvent<HTMLFormElement>, section: 'vision' | 'journal' | 'exercise') {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const date = new Date().toLocaleDateString();
+    const title = formText(data, 'title');
+    const content = formText(data, 'content');
+    const duration = formText(data, 'duration');
+    if ((section !== 'exercise' && !title) || (section === 'journal' && !content) ||
+        (section === 'exercise' && !duration)) {
+      setError('Fill in the required fields to continue.');
+      return;
+    }
 
-  const getMoodEmoji = (mood: string) => {
-    const emojis: { [key: string]: string } = {
-      amazing: '🤩',
-      great: '😊',
-      good: '🙂',
-      okay: '😐',
-      tired: '😴',
-      stressed: '😰'
-    };
-    return emojis[mood] || '😊';
-  };
+    const file = data.get('photo');
+    let uploadedPhoto: string | undefined;
+    if (section === 'vision' && file instanceof File && file.name) {
+      uploadedPhoto = await readChosenPhoto(file);
+      if (!uploadedPhoto) return;
+    }
 
-  /* =======================
-     JSX (COMPLETE VERSION)
-  ======================== */
+    const saved = await save(current => {
+      if (section === 'vision') {
+        const category = formText(data, 'category');
+        const goal = {
+          id: nextId(current.visionGoals), title, category, date,
+          description: formText(data, 'description'),
+          imageUrl: uploadedPhoto || formText(data, 'imageUrl') || categoryPhoto(category),
+        };
+        return { ...current, visionGoals: [goal, ...current.visionGoals] };
+      }
+      if (section === 'journal') {
+        const wins = formText(data, 'wins');
+        const entry = {
+          id: nextId(current.journalEntries), title, date, content, wins,
+          mood: formText(data, 'mood'),
+          challenges: formText(data, 'challenges'),
+          tomorrow: formText(data, 'tomorrow'),
+          winsList: wins.split('\n').map(win => win.trim()).filter(Boolean),
+        };
+        return { ...current, journalEntries: [entry, ...current.journalEntries] };
+      }
+      const exercise = {
+        id: nextId(current.exercises), date, duration,
+        type: formText(data, 'type'), calories: formText(data, 'calories'), notes: formText(data, 'notes'),
+      };
+      return { ...current, exercises: [exercise, ...current.exercises] };
+    });
+    if (saved) {
+      form.reset();
+      if (section === 'vision') setFilter('');
+    }
+  }
+
+  async function exportBoard() {
+    setError('');
+    setMessage('');
+    try {
+      downloadBackup(await updateBoards());
+    } catch {
+      if (boards) {
+        downloadBackup(boards);
+        setMessage('Downloaded a backup of the last saved board shown here.');
+      } else {
+        setError('Could not download a backup. Retry opening your board.');
+      }
+    }
+  }
+
+  async function importBoard(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    let restored: Boards;
+    try {
+      restored = await readBackup(file);
+    } catch {
+      setError('Choose a valid Vision Board backup file.');
+      setBusy(false);
+      return;
+    }
+    try {
+      const restoredYears = Object.keys(restored.years).sort();
+      if (!window.confirm(`Restore ${restoredYears.join(', ')}? This replaces saved entries for the years in the backup.`)) return;
+      const snapshot = await updateBoards(boards ? current => ({
+        ...current, years: { ...current.years, ...restored.years },
+      }) : restored);
+      setBoards(snapshot);
+      showYear(year && restored.years[year] ? year : restoredYears[restoredYears.length - 1]);
+      setMessage('Backup restored.');
+    } catch {
+      setError('The backup is valid, but the browser could not save it. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyShareLink() {
+    try {
+      await navigator.clipboard.writeText(shareAddress());
+      setShareFeedback('Link copied.');
+    } catch {
+      setShareFeedback('Select the address to copy it manually.');
+    }
+  }
+
+  function changeProgress(id: number, amount: number | 'complete') {
+    void save(current => ({
+      ...current,
+      progressItems: current.progressItems.map(item => {
+        if (item.id !== id) return item;
+        const progress = amount === 'complete' ? 100 : Math.max(0, Math.min(100, item.progress + amount));
+        return {
+          ...item, progress,
+          status: progress === 100 ? 'completed' : progress === 0 ? 'not-started' : 'in-progress',
+          lastUpdated: new Date().toLocaleDateString(),
+        };
+      }),
+    }));
+  }
+
+  const visibleGoals = board?.visionGoals.filter(goal => !filter || goal.category === filter) ?? [];
+  const completed = board?.progressItems.filter(item => item.progress === 100).length ?? 0;
+  const average = board?.progressItems.length
+    ? Math.round(board.progressItems.reduce((total, item) => total + item.progress, 0) / board.progressItems.length)
+    : 0;
+
   return (
-    <div className="App">
-      <div className="header">
-        <h1>🎯 My Vision Board 2026</h1>
-        <p>Dream it. Plan it. Achieve it.</p>
-      </div>
+    <div className="app">
+      <header className="topbar">
+        <div className="brand"><span aria-hidden="true">✦</span> Vision Board</div>
+        <div className="backup-actions">
+          <button type="button" className="quiet-button" onClick={() => {
+            setShareFeedback('');
+            shareDialog.current?.showModal();
+          }}>Share link</button>
+          <button type="button" className="quiet-button" disabled={busy || (!board && !error)} onClick={() => backupInput.current?.click()}>Restore</button>
+          <button type="button" className="outline-button" disabled={!board || busy} onClick={() => void exportBoard()}>
+            <span aria-hidden="true">↓</span> Download backup
+          </button>
+          <input ref={backupInput} type="file" accept=".json,application/json" onChange={importBoard} hidden />
+        </div>
+      </header>
 
-      <div className="tabs">
-        <button className={activeTab === 'vision' ? 'active' : ''} onClick={() => setActiveTab('vision')}>
-          🎯 Vision Board
-        </button>
-        <button className={activeTab === 'journal' ? 'active' : ''} onClick={() => setActiveTab('journal')}>
-          📝 Journal
-        </button>
-        <button className={activeTab === 'exercise' ? 'active' : ''} onClick={() => setActiveTab('exercise')}>
-          💪 Exercise
-        </button>
-        <button className={activeTab === 'progress' ? 'active' : ''} onClick={() => setActiveTab('progress')}>
-          📊 Progress
-        </button>
-      </div>
+      <dialog ref={shareDialog} className="panel share-dialog" aria-labelledby="share-heading">
+        <h2 id="share-heading">Share Vision Board</h2>
+        <p>Anyone with this link can open the app and create their own board.</p>
+        <input aria-label="Public app link" value={shareAddress()} readOnly onFocus={event => event.currentTarget.select()} />
+        <p role="status" hidden={!shareFeedback}>{shareFeedback}</p>
+        <form method="dialog">
+          <button type="button" className="primary-button" onClick={() => void copyShareLink()}>Copy link</button>
+          <button className="outline-button">Close</button>
+        </form>
+      </dialog>
 
-      {activeTab === 'vision' && (
-        <>
-          <div className="card-section">
-            <h2>Add Your 2026 Goals</h2>
-            <p className="subtitle">Visualize your dreams with images!</p>
-            <div>
-              <div className="form-grid">
-                <input 
-                  type="text" 
-                  className="input"
-                  placeholder="Goal title (e.g., Run a marathon)"
-                  value={visionForm.title}
-                  onChange={(e) => setVisionForm({...visionForm, title: e.target.value})}
-                />
-                <select 
-                  className="input"
-                  value={visionForm.category}
-                  onChange={(e) => setVisionForm({...visionForm, category: e.target.value})}
-                >
-                  <option value="">Select category...</option>
-                  <option value="fitness">💪 Fitness</option>
-                  <option value="career">💼 Career</option>
-                  <option value="finance">💰 Finance</option>
-                  <option value="education">📚 Education</option>
-                  <option value="travel">✈️ Travel</option>
-                  <option value="relationships">❤️ Relationships</option>
-                  <option value="personal">🌟 Personal Growth</option>
-                  <option value="creative">🎨 Creative</option>
-                </select>
-              </div>
-
-              <input 
-                type="text" 
-                className="input"
-                placeholder="Image URL (optional - we'll use a default if empty)"
-                value={visionForm.imageUrl}
-                onChange={(e) => setVisionForm({...visionForm, imageUrl: e.target.value})}
-              />
-              
-              {/* Image Preview Hint */}
-              {visionForm.imageUrl && visionForm.imageUrl.trim() !== '' && (
-                <div style={{ 
-                  marginBottom: '15px', 
-                  padding: '10px', 
-                  backgroundColor: '#1f1f1f', 
-                  borderRadius: '8px',
-                  border: '1px solid #58cc02'
-                }}>
-                  <p style={{ 
-                    margin: '0', 
-                    fontSize: '0.9em', 
-                    color: '#58cc02',
-                    textAlign: 'center'
-                  }}>
-                    ✓ Custom image URL will be used
-                  </p>
-                </div>
-              )}
-
-              <textarea 
-                className="textarea"
-                placeholder="Describe your goal in detail..."
-                value={visionForm.description}
-                onChange={(e) => setVisionForm({...visionForm, description: e.target.value})}
-              />
-
-              <input 
-                type="date" 
-                className="input"
-                value={visionForm.targetDate}
-                onChange={(e) => setVisionForm({...visionForm, targetDate: e.target.value})}
-              />
-
-              <button onClick={handleVisionSubmit} className="primary-btn">Add to Vision Board</button>
-            </div>
+      <main>
+        <header className="hero">
+          <div className="hero-copy">
+            <p className="eyebrow">{year ? `My ${year} Vision` : 'My vision board'}</p>
+            <h1>A year of <em>growth.</em></h1>
+            <p>Set your goals, reflect on your days, and track your progress.</p>
           </div>
+        </header>
 
-          <div className="masonry-grid">
-            {visionGoals.length === 0 ? (
-              <div style={{
-                textAlign: 'center',
-                padding: '40px',
-                color: '#b0b0b0',
-                fontStyle: 'italic',
-                gridColumn: '1 / -1'
-              }}>
-                <p>No vision goals yet. Add your first goal above!</p>
-              </div>
+        {board && (
+          <div className="year-bar">
+            <label htmlFor="board-year">Board year</label>
+            <select id="board-year" value={year} disabled={busy} onChange={event => showYear(event.target.value)}>
+              {years.map(value => <option key={value}>{value}</option>)}
+            </select>
+            {addingYear ? (
+              <form className="year-form" onSubmit={event => void addYear(event)}>
+                <input name="year" aria-label="New board year" inputMode="numeric" pattern="[1-9][0-9]{3}"
+                  maxLength={4} required defaultValue={String(Math.min(9999, Number(years.at(-1)) + 1))}
+                  disabled={busy} autoFocus />
+                <button className="primary-button" disabled={busy}>Create board</button>
+                <button type="button" className="quiet-button" disabled={busy} onClick={() => setAddingYear(false)}>Cancel</button>
+              </form>
             ) : (
-              visionGoals.map(goal => (
-                <div key={goal.id} className="vision-card">
-                  <button 
-                    onClick={() => deleteVisionGoal(goal.id)}
-                    className="delete-btn"
-                    title="Delete goal"
-                  >
-                    ×
-                  </button>
-                  <div className="vision-image">
-                    <img 
-                      src={goal.imageUrl} 
-                      alt={goal.title} 
-                      onError={(e) => {
-                        // If custom image fails to load, use placeholder
-                        const defaultImage = PLACEHOLDER_IMAGES[goal.category as keyof typeof PLACEHOLDER_IMAGES] || 
-                                           PLACEHOLDER_IMAGES.personal;
-                        e.currentTarget.src = defaultImage;
-                        console.log('Image failed to load, using placeholder:', goal.imageUrl);
-                      }}
-                    />
-                    <div className="vision-overlay">
-                      <span className={`category-badge category-${goal.category}`}>
-                        {goal.category.toUpperCase()}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="vision-content">
-                    <h3>{goal.title}</h3>
-                    <p>{goal.description}</p>
-                    {goal.targetDate && (
-                      <div className="target-date">
-                        🎯 {new Date(goal.targetDate).toLocaleDateString()}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))
+              <button type="button" className="outline-button" disabled={busy} onClick={() => setAddingYear(true)}>＋ Add year</button>
             )}
           </div>
-        </>
-      )}
+        )}
 
-      {activeTab === 'journal' && (
-        <>
-          <div className="card-section">
-            <h2>Daily Journal</h2>
-            <p className="subtitle">Reflect on your day and track your progress</p>
-            <div>
-              <div className="form-grid">
-                <input 
-                  type="text" 
-                  className="input"
-                  placeholder="Entry title"
-                  value={journalForm.title}
-                  onChange={(e) => setJournalForm({...journalForm, title: e.target.value})}
-                />
-                <select 
-                  className="input"
-                  value={journalForm.mood}
-                  onChange={(e) => setJournalForm({...journalForm, mood: e.target.value})}
-                >
-                  <option value="">How are you feeling?</option>
-                  <option value="amazing">🤩 Amazing</option>
-                  <option value="great">😊 Great</option>
-                  <option value="good">🙂 Good</option>
-                  <option value="okay">😐 Okay</option>
-                  <option value="tired">😴 Tired</option>
-                  <option value="stressed">😰 Stressed</option>
-                </select>
-              </div>
-
-              <textarea 
-                className="textarea"
-                placeholder="What happened today?"
-                value={journalForm.content}
-                onChange={(e) => setJournalForm({...journalForm, content: e.target.value})}
-              />
-
-              <div className="list-section">
-                <label>Today's Wins 🎉 (One per line)</label>
-                <textarea 
-                  className="textarea"
-                  placeholder="• Completed morning workout&#10;• Finished project"
-                  value={journalForm.wins}
-                  onChange={(e) => setJournalForm({...journalForm, wins: e.target.value})}
-                  style={{ minHeight: '80px' }}
-                />
-              </div>
-
-              <textarea 
-                className="textarea"
-                placeholder="Challenges I faced..."
-                value={journalForm.challenges}
-                onChange={(e) => setJournalForm({...journalForm, challenges: e.target.value})}
-                style={{ minHeight: '80px' }}
-              />
-
-              <textarea 
-                className="textarea"
-                placeholder="Tomorrow I will..."
-                value={journalForm.tomorrow}
-                onChange={(e) => setJournalForm({...journalForm, tomorrow: e.target.value})}
-                style={{ minHeight: '80px' }}
-              />
-
-              <button onClick={handleJournalSubmit} className="primary-btn">Save Entry</button>
-            </div>
-          </div>
-
-          <div className="grid">
-            {journalEntries.map(entry => (
-              <div key={entry.id} className="card">
-                <button 
-                  onClick={() => deleteJournalEntry(entry.id)}
-                  className="delete-btn"
-                >
-                  ×
-                </button>
-                <div className="card-body">
-                  <div className="mood-display">
-                    <h3>{entry.title}</h3>
-                    <span style={{ fontSize: '2em' }}>{getMoodEmoji(entry.mood)}</span>
-                  </div>
-                  <p className="date-text">{entry.date}</p>
-                  
-                  <p className="content-text">{entry.content}</p>
-                  
-                  {entry.winsList.length > 0 && (
-                    <div className="wins-box">
-                      <strong>🎉 Wins:</strong>
-                      <ul>
-                        {entry.winsList.map((win, idx) => (
-                          <li key={idx}>{win}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {entry.challenges && (
-                    <div className="challenges-box">
-                      <strong>💪 Challenges:</strong>
-                      <p>{entry.challenges}</p>
-                    </div>
-                  )}
-
-                  {entry.tomorrow && (
-                    <div className="tomorrow-box">
-                      <strong>🎯 Tomorrow:</strong>
-                      <p>{entry.tomorrow}</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-
-      {activeTab === 'exercise' && (
-        <>
-          <div className="card-section">
-            <h2>Exercise Log</h2>
-            <p className="subtitle">Track your workouts and stay consistent!</p>
-            <div>
-              <div className="form-grid">
-                <select 
-                  className="input"
-                  value={exerciseForm.type}
-                  onChange={(e) => setExerciseForm({...exerciseForm, type: e.target.value})}
-                >
-                  <option value="">Exercise type...</option>
-                  <option value="running">🏃 Running</option>
-                  <option value="gym">🏋️ Gym</option>
-                  <option value="yoga">🧘 Yoga</option>
-                  <option value="cycling">🚴 Cycling</option>
-                  <option value="swimming">🏊 Swimming</option>
-                  <option value="walking">🚶 Walking</option>
-                  <option value="sports">⚽ Sports</option>
-                  <option value="hiit">🔥 HIIT</option>
-                </select>
-                <input 
-                  type="text" 
-                  className="input"
-                  placeholder="Duration (e.g., 45 mins)"
-                  value={exerciseForm.duration}
-                  onChange={(e) => setExerciseForm({...exerciseForm, duration: e.target.value})}
-                />
-              </div>
-
-              <input 
-                type="text" 
-                className="input"
-                placeholder="Calories burned"
-                value={exerciseForm.calories}
-                onChange={(e) => setExerciseForm({...exerciseForm, calories: e.target.value})}
-              />
-
-              <textarea 
-                className="textarea"
-                placeholder="Notes..."
-                value={exerciseForm.notes}
-                onChange={(e) => setExerciseForm({...exerciseForm, notes: e.target.value})}
-              />
-
-              <button onClick={handleExerciseSubmit} className="primary-btn">Log Exercise</button>
-            </div>
-          </div>
-
-          <div className="grid">
-            {exercises.map(exercise => (
-              <div key={exercise.id} className="card">
-                <button 
-                  onClick={() => deleteExercise(exercise.id)}
-                  className="delete-btn"
-                >
-                  ×
-                </button>
-                <div className="card-body">
-                  <div className="category-badge category-fitness">{exercise.type.toUpperCase()}</div>
-                  <p className="date-text">{exercise.date}</p>
-                  
-                  <div className="exercise-stats">
-                    <div className="stat">
-                      <span className="stat-icon">⏱️</span>
-                      <span>{exercise.duration}</span>
-                    </div>
-                    {exercise.calories && (
-                      <div className="stat">
-                        <span className="stat-icon">🔥</span>
-                        <span>{exercise.calories} cal</span>
-                      </div>
-                    )}
-                  </div>
-                  
-                  {exercise.notes && (
-                    <p className="content-text">{exercise.notes}</p>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-
-      {activeTab === 'progress' && (
-        <div className="card-section">
-          <h2>Goal Progress Tracker</h2>
-          <p className="subtitle">Monitor your progress!</p>
-          
-          <div className="progress-grid">
-            {progressItems.map(item => (
-              <div key={item.id} className="progress-card">
-                <div className="progress-header">
-                  <h3>{item.goal}</h3>
-                  <span className="status-badge">
-                    {item.status === 'completed' ? '✅' : item.status === 'in-progress' ? '⏳' : '🎯'}
-                  </span>
-                </div>
-                
-                <div className="progress-bar-container">
-                  <div className="progress-bar" style={{ width: `${item.progress}%` }}></div>
-                </div>
-                
-                <div className="progress-info">
-                  <span className="progress-percentage">{item.progress}%</span>
-                  <span className="progress-date">{item.lastUpdated}</span>
-                </div>
-                
-                <div className="progress-controls">
-                  <button 
-                    onClick={() => updateProgress(item.id, Math.max(0, item.progress - 10))}
-                    className="progress-btn"
-                  >
-                    -10%
-                  </button>
-                  <button 
-                    onClick={() => updateProgress(item.id, Math.min(100, item.progress + 10))}
-                    className="progress-btn"
-                  >
-                    +10%
-                  </button>
-                  <button 
-                    onClick={() => updateProgress(item.id, 100)}
-                    className="progress-btn complete-btn"
-                  >
-                    Complete
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="stats-overview">
-            <h3>Overview</h3>
-            <div className="stats-grid">
-              <div className="stat-card">
-                <div className="stat-value">{progressItems.filter(i => i.status === 'completed').length}</div>
-                <div className="stat-label">Completed</div>
-              </div>
-              <div className="stat-card">
-                <div className="stat-value">{progressItems.filter(i => i.status === 'in-progress').length}</div>
-                <div className="stat-label">In Progress</div>
-              </div>
-              <div className="stat-card">
-                <div className="stat-value">
-                  {Math.round(progressItems.reduce((acc, item) => acc + item.progress, 0) / progressItems.length)}%
-                </div>
-                <div className="stat-label">Average</div>
-              </div>
-            </div>
-          </div>
+        <div className="overview" aria-label="Board overview">
+          <div><strong>{board?.visionGoals.length ?? '–'}</strong><span>Vision goals</span></div>
+          <div><strong>{board?.journalEntries.length ?? '–'}</strong><span>Journal entries</span></div>
+          <div><strong>{board?.exercises.length ?? '–'}</strong><span>Workouts logged</span></div>
+          <div><strong>{board ? completed : '–'}</strong><span>Milestones completed</span></div>
         </div>
-      )}
 
-      <div className="footer">
-        <p className="quote">"{currentQuote}"</p>
-      </div>
+        <div className="workspace-bar">
+          <nav className="tabs" aria-label="Board sections">
+            {tabs.map(item => (
+              <button key={item.id} type="button" aria-current={tab === item.id ? 'page' : undefined} onClick={() => setTab(item.id)}>
+                <span aria-hidden="true">{item.icon}</span> {item.label}
+              </button>
+            ))}
+          </nav>
+          <span className="save-state">{busy ? 'Saving…' : board && !error ? 'Saved on this device' : ''}</span>
+        </div>
+
+        {error && <p className="feedback error" role="alert">{error}</p>}
+        {message && <p className="feedback" role="status">{message}</p>}
+        {!board && (
+          <div className="panel loading">
+            {error ? <button type="button" className="primary-button" disabled={busy} onClick={() => {
+              setError('');
+              setLoadAttempt(attempt => attempt + 1);
+            }}>Retry</button> : <p role="status">Opening your board…</p>}
+          </div>
+        )}
+
+        {board && (
+          <fieldset key={year} className="board-fields" disabled={busy}>
+            <section className="work-grid" hidden={tab !== 'vision'} aria-label="Vision board">
+              <div className="collection">
+                <div className="section-heading">
+                  <div><h2>Your vision board</h2><p>Make space for the things you want to achieve.</p></div>
+                  {board.visionGoals.length > 0 && (
+                    <select aria-label="Filter by category" value={filter} onChange={event => setFilter(event.target.value)}>
+                      <option value="">All categories</option>
+                      {Object.entries(categories).map(([value, category]) => <option key={value} value={value}>{category.label}</option>)}
+                    </select>
+                  )}
+                </div>
+                {visibleGoals.length ? <div className="card-grid">
+                  {visibleGoals.map(goal => (
+                    <article className="panel goal-card" key={goal.id}>
+                      <div className="goal-image">
+                        <img key={goal.imageUrl} src={goal.imageUrl} alt="" loading="lazy" onError={event => {
+                          const image = event.currentTarget;
+                          const fallback = categoryPhoto(goal.category);
+                          if (image.src === fallback) image.hidden = true;
+                          else image.src = fallback;
+                        }} />
+                        <span className="tag">{categories[goal.category]?.label ?? goal.category}</span>
+                        <DeleteButton name={goal.title} onClick={() => void save(current => ({
+                          ...current, visionGoals: current.visionGoals.filter(item => item.id !== goal.id),
+                        }))} />
+                      </div>
+                      <div className="card-content">
+                        <h3>{goal.title}</h3>
+                        {goal.description && <p>{goal.description}</p>}
+                        <label className="photo-action">
+                          Change photo
+                          <input type="file" aria-label={`Change photo for ${goal.title}`} accept={imageAccept}
+                            onChange={event => void changeGoalPhoto(goal.id, event)} />
+                        </label>
+                      </div>
+                    </article>
+                  ))}
+                </div> : filter && board.visionGoals.length ? (
+                  <Empty title="No goals in this category">Choose another category to see more of your board.</Empty>
+                ) : (
+                  <div className="empty empty-board">
+                    <span aria-hidden="true">✧</span>
+                    <h3>Start with one goal</h3>
+                    <p>Give it a name and choose a photo that reminds you why it matters.</p>
+                    <button type="button" className="outline-button" onClick={() => goalTitle.current?.focus()}>Add your first goal <span aria-hidden="true">↗</span></button>
+                  </div>
+                )}
+              </div>
+
+              <form className="panel entry-form" onSubmit={event => void submit(event, 'vision')}>
+                <h2>Add a goal</h2>
+                <label>Goal title<input ref={goalTitle} name="title" required placeholder="e.g. Run my first marathon" /></label>
+                <label>Category<select name="category" required defaultValue="">
+                  <option value="" disabled>Choose a category</option>
+                  {Object.entries(categories).map(([value, category]) => <option key={value} value={value}>{category.label}</option>)}
+                </select></label>
+                <label>Description <small>Optional</small><textarea name="description" rows={3} placeholder="What would achieving this look like?" /></label>
+                <label>Upload photo <small>Optional · up to 8 MB</small><input name="photo" type="file" accept={imageAccept} /></label>
+                <details className="image-link">
+                  <summary>Use an image link</summary>
+                  <label>Image URL<input name="imageUrl" inputMode="url" placeholder="https://…" /></label>
+                </details>
+                <button className="primary-button" type="submit">＋ Add to board</button>
+              </form>
+            </section>
+
+            <section className="work-grid" hidden={tab !== 'journal'} aria-label="Journal">
+              <div className="collection">
+                <div className="section-heading"><div><h2>Your journal</h2><p>Reflect on what went well and what you want to do next.</p></div></div>
+                {board.journalEntries.length ? <div className="card-grid">
+                  {board.journalEntries.map(entry => (
+                    <article key={entry.id} className="panel card-content record">
+                      <DeleteButton name={entry.title} onClick={() => void save(current => ({
+                        ...current, journalEntries: current.journalEntries.filter(item => item.id !== entry.id),
+                      }))} />
+                      <p className="metadata">{entry.date}{entry.mood && ` · ${entry.mood}`}</p>
+                      <h3>{entry.title}</h3>
+                      <p>{entry.content}</p>
+                      {entry.winsList.length > 0 && <div className="note"><strong>Wins</strong><ul>{entry.winsList.map((win, index) => <li key={index}>{win}</li>)}</ul></div>}
+                      {entry.challenges && <div className="note"><strong>Challenges</strong><p>{entry.challenges}</p></div>}
+                      {entry.tomorrow && <div className="note"><strong>Tomorrow</strong><p>{entry.tomorrow}</p></div>}
+                    </article>
+                  ))}
+                </div> : <Empty title="No journal entries yet">Write a few lines about today to start your journal.</Empty>}
+              </div>
+              <form className="panel entry-form" onSubmit={event => void submit(event, 'journal')}>
+                <h2>New entry</h2>
+                <label>Entry title<input name="title" required /></label>
+                <label>Mood <small>Optional</small><select name="mood">
+                  <option value="">How are you feeling?</option>
+                  {moods.map(mood => <option key={mood} value={mood.toLowerCase()}>{mood}</option>)}
+                </select></label>
+                <label>Reflection<textarea name="content" required rows={4} /></label>
+                <label>Wins <small>One per line</small><textarea name="wins" rows={2} /></label>
+                <label>Challenges<textarea name="challenges" rows={2} /></label>
+                <label>Plans for tomorrow<textarea name="tomorrow" rows={2} /></label>
+                <button className="primary-button" type="submit">Save entry</button>
+              </form>
+            </section>
+
+            <section className="work-grid" hidden={tab !== 'exercise'} aria-label="Exercise">
+              <div className="collection">
+                <div className="section-heading"><div><h2>Exercise log</h2><p>Keep a record of how you moved.</p></div></div>
+                {board.exercises.length ? <div className="card-grid">
+                  {board.exercises.map(exercise => (
+                    <article key={exercise.id} className="panel card-content record">
+                      <DeleteButton name={exercise.type + ' workout'} onClick={() => void save(current => ({
+                        ...current, exercises: current.exercises.filter(item => item.id !== exercise.id),
+                      }))} />
+                      <p className="metadata">{exercise.date}</p>
+                      <h3 className="capitalize">{exercise.type}</h3>
+                      <p>{exercise.duration}{exercise.calories && ` · ${exercise.calories} cal`}</p>
+                      {exercise.notes && <div className="note"><p>{exercise.notes}</p></div>}
+                    </article>
+                  ))}
+                </div> : <Empty title="No workouts logged yet">Add a workout to start tracking your activity.</Empty>}
+              </div>
+              <form className="panel entry-form" onSubmit={event => void submit(event, 'exercise')}>
+                <h2>Log a workout</h2>
+                <label>Exercise type<select name="type" required defaultValue="">
+                  <option value="" disabled>Choose an exercise</option>
+                  {workouts.map(workout => <option key={workout} value={workout.toLowerCase()}>{workout}</option>)}
+                </select></label>
+                <label>Duration<input name="duration" required placeholder="e.g. 45 mins" /></label>
+                <label>Calories burned <small>Optional</small><input name="calories" inputMode="numeric" /></label>
+                <label>Notes <small>Optional</small><textarea name="notes" rows={3} /></label>
+                <button className="primary-button" type="submit">Log workout</button>
+              </form>
+            </section>
+
+            <section hidden={tab !== 'progress'} aria-label="Progress">
+              <div className="section-heading">
+                <div><h2>Goal progress</h2><p>{completed} completed · {board.progressItems.filter(item => item.status === 'in-progress').length} in progress · {average}% average</p></div>
+              </div>
+              <div className="card-grid progress-grid">
+                {board.progressItems.map(item => (
+                  <article className="panel card-content progress-card" key={item.id}>
+                    <div className="progress-heading"><span className="tag">{labels[item.status] ?? item.status}</span><strong>{item.progress}%</strong></div>
+                    <h3>{item.goal}</h3>
+                    <progress value={item.progress} max={100} aria-label={item.goal} />
+                    <p className="metadata">Updated {item.lastUpdated}</p>
+                    <div className="progress-actions">
+                      <button type="button" className="outline-button" disabled={item.progress === 0} onClick={() => changeProgress(item.id, -10)}>−10%</button>
+                      <button type="button" className="outline-button" disabled={item.progress === 100} onClick={() => changeProgress(item.id, 10)}>+10%</button>
+                      <button type="button" className="outline-button" disabled={item.progress === 100} onClick={() => changeProgress(item.id, 'complete')}>Complete</button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+          </fieldset>
+        )}
+      </main>
     </div>
   );
 }

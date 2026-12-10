@@ -1,73 +1,22 @@
-# React + TypeScript + Vite
+# Vision Board
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Keep a personal vision board, write journal entries, log workouts, and track milestones. Use **Add year** to create another board and the year selector to switch between them. Each year keeps its own goals, journal, workouts, and progress.
 
-Currently, two official plugins are available:
+Attach a photo from your device when you add a goal, or use **Change photo** on an existing card. Uploads support JPG, PNG, WebP, GIF, and AVIF files up to 8 MB.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## Run locally
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```sh
+npm ci
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+Run `npm run build` to generate the static site in `dist`. The existing `npm run deploy` command publishes that build to GitHub Pages. Once published, **Share link** gives people a link to the app where they can create their own boards.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Saving and moving your board
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+The app saves changes to IndexedDB in the current browser. When you first open the updated app at the same site address and in the same browser profile, it places entries from either earlier version of the app in the 2026 board.
+
+Use **Download backup** to save a JSON file with all your years and uploaded photos. Keep the file somewhere private because it includes your journal and other personal entries. **Restore** accepts older 2026 backups and newer multi-year backups. It replaces the entries for each year in the file after you confirm. Linked images still depend on their original sources.
+
+Each browser profile and site address has its own board. To move between them, download a backup from the original board and restore it at the new address or on the other device.
