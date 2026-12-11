@@ -65,8 +65,16 @@ async function readPhoto(file: File): Promise<string> {
   return url;
 }
 
-function yearFromAddress() {
-  return new URLSearchParams(window.location.search).get('year') ?? '';
+const activeYearKey = 'vision-board.active-year';
+
+function preferredYear() {
+  const addressYear = new URLSearchParams(window.location.search).get('year');
+  if (addressYear && isBoardYear(addressYear)) return addressYear;
+  try {
+    return localStorage.getItem(activeYearKey) ?? '';
+  } catch {
+    return '';
+  }
 }
 
 function shareAddress() {
@@ -91,7 +99,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('vision');
   const [filter, setFilter] = useState('');
   const [boards, setBoards] = useState<Boards | null>(null);
-  const [selectedYear, setSelectedYear] = useState(yearFromAddress);
+  const [selectedYear, setSelectedYear] = useState(preferredYear);
   const [addingYear, setAddingYear] = useState(false);
   const [shareFeedback, setShareFeedback] = useState('');
   const [busy, setBusy] = useState(false);
@@ -149,6 +157,11 @@ export default function App() {
     const url = new URL(window.location.href);
     url.searchParams.set('year', nextYear);
     window.history.replaceState(null, '', url);
+    try {
+      localStorage.setItem(activeYearKey, nextYear);
+    } catch {
+      // The address still remembers the year when browser preferences are unavailable.
+    }
   }
 
   async function addYear(event: FormEvent<HTMLFormElement>) {
@@ -186,6 +199,29 @@ export default function App() {
       ...current,
       visionGoals: current.visionGoals.map(goal => goal.id === id ? { ...goal, imageUrl } : goal),
     }), 'Photo updated.');
+  }
+
+  async function moveGoal(id: number, destination: string) {
+    const source = year;
+    if (!source || !years.includes(destination) || source === destination) return;
+    const moved = await saveBoards(current => {
+      const from = current.years[source];
+      const to = current.years[destination];
+      const goal = from?.visionGoals.find(item => item.id === id);
+      if (!goal || !to) throw new Error('Goal or board unavailable');
+      return {
+        ...current,
+        years: {
+          ...current.years,
+          [source]: { ...from, visionGoals: from.visionGoals.filter(item => item.id !== id) },
+          [destination]: { ...to, visionGoals: [{ ...goal, id: nextId(to.visionGoals) }, ...to.visionGoals] },
+        },
+      };
+    });
+    if (moved) {
+      showYear(destination);
+      setMessage(`Goal moved to ${destination}.`);
+    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>, section: 'vision' | 'journal' | 'exercise') {
@@ -357,10 +393,13 @@ export default function App() {
 
         {board && (
           <div className="year-bar">
-            <label htmlFor="board-year">Board year</label>
-            <select id="board-year" value={year} disabled={busy} onChange={event => showYear(event.target.value)}>
-              {years.map(value => <option key={value}>{value}</option>)}
-            </select>
+            <div className="year-options" role="group" aria-label="Board year">
+              <span aria-hidden="true">Board year</span>
+              {years.map(value => (
+                <button key={value} type="button" className="outline-button year-button" aria-pressed={value === year}
+                  disabled={busy} onClick={() => showYear(value)}>{value}</button>
+              ))}
+            </div>
             {addingYear ? (
               <form className="year-form" onSubmit={event => void addYear(event)}>
                 <input name="year" aria-label="New board year" inputMode="numeric" pattern="[1-9][0-9]{3}"
@@ -409,7 +448,7 @@ export default function App() {
             <section className="work-grid" hidden={tab !== 'vision'} aria-label="Vision board">
               <div className="collection">
                 <div className="section-heading">
-                  <div><h2>Your vision board</h2><p>Make space for the things you want to achieve.</p></div>
+                  <div><h2>Your {year} vision board</h2><p>Make space for the things you want to achieve.</p></div>
                   {board.visionGoals.length > 0 && (
                     <select aria-label="Filter by category" value={filter} onChange={event => setFilter(event.target.value)}>
                       <option value="">All categories</option>
@@ -435,11 +474,20 @@ export default function App() {
                       <div className="card-content">
                         <h3>{goal.title}</h3>
                         {goal.description && <p>{goal.description}</p>}
-                        <label className="photo-action">
-                          Change photo
-                          <input type="file" aria-label={`Change photo for ${goal.title}`} accept={imageAccept}
-                            onChange={event => void changeGoalPhoto(goal.id, event)} />
-                        </label>
+                        <div className="goal-actions">
+                          <label className="photo-action">
+                            Change photo
+                            <input type="file" aria-label={`Change photo for ${goal.title}`} accept={imageAccept}
+                              onChange={event => void changeGoalPhoto(goal.id, event)} />
+                          </label>
+                          {years.length > 1 && (
+                            <select aria-label={`Move ${goal.title} to another year`} value=""
+                              onChange={event => void moveGoal(goal.id, event.target.value)}>
+                              <option value="" disabled>Move to year…</option>
+                              {years.filter(value => value !== year).map(value => <option key={value}>{value}</option>)}
+                            </select>
+                          )}
+                        </div>
                       </div>
                     </article>
                   ))}
@@ -456,7 +504,7 @@ export default function App() {
               </div>
 
               <form className="panel entry-form" onSubmit={event => void submit(event, 'vision')}>
-                <h2>Add a goal</h2>
+                <h2>Add a goal for {year}</h2>
                 <label>Goal title<input ref={goalTitle} name="title" required placeholder="e.g. Run my first marathon" /></label>
                 <label>Category<select name="category" required defaultValue="">
                   <option value="" disabled>Choose a category</option>
@@ -468,13 +516,13 @@ export default function App() {
                   <summary>Use an image link</summary>
                   <label>Image URL<input name="imageUrl" inputMode="url" placeholder="https://…" /></label>
                 </details>
-                <button className="primary-button" type="submit">＋ Add to board</button>
+                <button className="primary-button" type="submit">＋ Add to {year} board</button>
               </form>
             </section>
 
             <section className="work-grid" hidden={tab !== 'journal'} aria-label="Journal">
               <div className="collection">
-                <div className="section-heading"><div><h2>Your journal</h2><p>Reflect on what went well and what you want to do next.</p></div></div>
+                <div className="section-heading"><div><h2>Your {year} journal</h2><p>Reflect on what went well and what you want to do next.</p></div></div>
                 {board.journalEntries.length ? <div className="card-grid">
                   {board.journalEntries.map(entry => (
                     <article key={entry.id} className="panel card-content record">
@@ -508,7 +556,7 @@ export default function App() {
 
             <section className="work-grid" hidden={tab !== 'exercise'} aria-label="Exercise">
               <div className="collection">
-                <div className="section-heading"><div><h2>Exercise log</h2><p>Keep a record of how you moved.</p></div></div>
+                <div className="section-heading"><div><h2>{year} exercise log</h2><p>Keep a record of how you moved.</p></div></div>
                 {board.exercises.length ? <div className="card-grid">
                   {board.exercises.map(exercise => (
                     <article key={exercise.id} className="panel card-content record">
@@ -538,7 +586,7 @@ export default function App() {
 
             <section hidden={tab !== 'progress'} aria-label="Progress">
               <div className="section-heading">
-                <div><h2>Goal progress</h2><p>{completed} completed · {board.progressItems.filter(item => item.status === 'in-progress').length} in progress · {average}% average</p></div>
+                <div><h2>{year} goal progress</h2><p>{completed} completed · {board.progressItems.filter(item => item.status === 'in-progress').length} in progress · {average}% average</p></div>
               </div>
               <div className="card-grid progress-grid">
                 {board.progressItems.map(item => (
